@@ -68,8 +68,12 @@ function rejectUnauthenticated(ctx, req, res) {
   const connection = ctx.get('connection')
   const requestRejection = connection?.requestRejection
   if (typeof requestRejection !== 'function') {
-    sendJson(res, 403, { ok: false, error: { code: 'untrusted', message: 'No connection service' } })
-    return true
+    // DSH 0.2.3 removed requestRejection in favour of `admit()` and, more
+    // importantly, the webserver now runs the Host/Origin fence plus the
+    // browser login in `webserver/authorize` BEFORE this handler is called
+    // (route auth defaults to 'required'). The legacy property is gone on
+    // 0.3.x, so defer to that host-side check instead of rejecting here.
+    return false
   }
   const rejection = requestRejection.call(connection, req)
   if (rejection === undefined) return false
@@ -1102,7 +1106,10 @@ function denyUpgrade(socket, status) {
 /** Apply the Connection service trust checks to a raw upgrade request. */
 function upgradeRejection(ctx, req) {
   const connection = ctx.get('connection')
-  if (typeof connection?.requestRejection !== 'function') return 403
+  // Same story as rejectUnauthenticated: on hosts without the legacy
+  // requestRejection the webserver already admitted or denied this upgrade
+  // through `webserver/authorize` before handlePtyUpgrade ran.
+  if (typeof connection?.requestRejection !== 'function') return undefined
   const rejection = connection.requestRejection(req)
   return rejection === undefined ? undefined : rejection
 }
