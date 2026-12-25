@@ -104,17 +104,21 @@ function openClient(host, password, timeout = DEFAULT_TIMEOUT, extra = {}) {
     const client = new Client()
     const verifyState = {}
     let settled = false
+    const closeClient = () => {
+      try { client.destroy() } catch {}
+      try { client.end() } catch {}
+    }
     const timer = setTimeout(() => {
       if (settled) return
       settled = true
-      client.end()
+      closeClient()
       reject(new Error('SSH connection timed out'))
     }, timeout)
     const fail = (error) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      client.end()
+      closeClient()
       const reported = verifyState.error ?? error
       reject(reported instanceof Error ? reported : new Error(String(reported)))
     }
@@ -125,7 +129,11 @@ function openClient(host, password, timeout = DEFAULT_TIMEOUT, extra = {}) {
       if (host.host) pendingHostKeyFailures.delete(host.host)
       resolve(client)
     })
-    client.once('error', fail)
+    // Keep a persistent error listener for the client's lifetime: ssh2 can emit
+    // a follow-up error (e.g. "Connection lost before handshake" on socket close
+    // after a handshake timeout or disconnect), and once('error') lets that second
+    // event crash the entire host process as an uncaught exception.
+    client.on('error', fail)
     // Some hardened hosts only offer keyboard-interactive with the same password.
     if (typeof password === 'string' && password.length > 0) {
       client.on('keyboard-interactive', (_name, _instructions, _language, prompts, finish) => {
